@@ -1,0 +1,36 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Data, checkpoints, caches, MLflow artifacts
+artifacts/
+data/generated/
+data/cache/
+mlruns/
+mlflow.db
+models/
+outputs/
+*.safetensors
+*.pt
+*.bin
+*.sqlite
+*.sqlite-journal
+
+# Notebooks & OS
+.ipynb_checkpoints/
+.DS_Store

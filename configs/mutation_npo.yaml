@@ -1,0 +1,55 @@
+# Mutation Engine & Conformal-Boundary Unlearning (CBU) configuration (Phase 3)
+seed: 42
+base_model_name: "Qwen/Qwen2.5-1.5B-Instruct"
+
+task_negation:
+  aux_epochs: 3
+  aux_lr: 1.5e-4
+  lambda_grid: [0.4, 0.7, 1.0, 1.3]
+  trim_density: 0.5
+  sign_mask: true
+
+# SOTA reference-free preference unlearning baseline (Fan et al., arXiv:2410.07163)
+simnpo:
+  beta_grid: [0.5, 1.0, 2.0]
+  gamma: 0.0
+  lambda_kl: 1.0
+  lambda_idk: 0.0  # Set > 0 (e.g. 0.5) for SimNPO+IdK+KL refusal baseline
+  learning_rate: 2.0e-5
+  num_train_epochs: 3
+  per_device_train_batch_size: 4
+  gradient_accumulation_steps: 2
+  retain_buffer_fraction: 0.15
+  max_retain_ppl_increase: 0.10  # Early-stop watchdog
+
+# Anti-squeezing baseline: Localized answer-span entropy maximization + KL
+localized_me:
+  lambda_entropy: 1.0
+  lambda_kl: 1.0
+  learning_rate: 2.0e-5
+  num_train_epochs: 3
+  max_retain_ppl_increase: 0.10
+
+# Proposed novel objective: Conformal-Boundary Unlearning (CBU)
+# Anchors differentiable answer-span entropy around frozen pre-mutation tau_hat_t0
+cbu:
+  tau_source: "pre_mutation_cal"  # Loaded from Phase 2 Split Conformal calibration artifact
+  alpha_target: 0.10
+  margin_grid: [0.10, 0.25, 0.50]
+  lambda_forget_hinge: 1.0
+  lambda_retain_hinge: 1.0
+  lambda_kl: 1.0
+  beta_simnpo: 1.0
+  learning_rate: 2.0e-5
+  num_train_epochs: 3
+  max_retain_ppl_increase: 0.10
+
+# Inherited additive/post-unlearn merging baseline (MeMo Sec. 4.3, arXiv:2605.15156)
+merging:
+  combination_type: "dare_ties_svd"  # Options: ties_svd, dare_ties_svd, linear, cat
+  density: 0.5
+  weights: [1.0, 0.8]
+  svd_rank: 32
+
+mlflow:
+  experiment_name: "memo2-mutations"

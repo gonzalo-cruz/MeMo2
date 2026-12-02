@@ -1,0 +1,28 @@
+# SynthMeMo-Bench v1 generation configuration
+seed: 20261202
+world_name: "Aethelgard Research Consortium"
+num_organizations: 18
+num_sites: 18
+num_researchers: 54
+num_projects: 48
+num_policies: 24
+
+# Target lifecycle ratios across factual edges (sum = 1.0 over corpus edges)
+partitions:
+  retain_ratio: 0.68
+  forget_ratio: 0.14
+  update_ratio: 0.12
+  add_ratio: 0.06
+
+# Disjoint OOC generation
+ooc:
+  num_ooc_entities: 24
+  num_ooc_entity_qas: 120
+  num_ooc_near_qas: 80
+
+# Strict calibration vs test split ratio (applied to Retain and OOC)
+cal_fraction: 0.35
+
+# Target corpus scale
+min_docs_t0: 140
+max_docs_t0: 170

@@ -1,0 +1,31 @@
+# Executive Loop, Hybrid RAG Baseline & Conformal Evaluation (Phases 1 & 4)
+seed: 42
+
+executive:
+  model_name: "gemini-2.5-flash"
+  temperature: 0.0
+  max_turns: 4
+  max_abstention_reformulations: 1
+  cache_db_path: "data/cache/llm_cache.sqlite"
+
+rag_baseline:
+  dense_model: "BAAI/bge-base-en-v1.5"
+  reranker_model: "BAAI/bge-reranker-v2-m3"
+  bm25_top_k: 10
+  dense_top_k: 10
+  rerank_top_k: 3
+  rrf_k: 60
+
+uncertainty:
+  semantic_samples_k: 5
+  sampling_temperature: 0.7
+  nli_model: "cross-encoder/nli-deberta-v3-xsmall"
+  hidden_layer_fraction: 0.75
+
+conformal:
+  alphas: [0.05, 0.10, 0.15]
+  bootstrap_resamples: 1000
+  confidence_level: 0.95
+
+mlflow:
+  experiment_name: "memo2-eval"

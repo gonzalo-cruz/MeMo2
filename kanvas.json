@@ -1,0 +1,292 @@
+{
+  "kanvas": 1,
+  "title": "MeMo2",
+  "groups": [
+    {
+      "id": "FFB",
+      "name": "F0 · Foundation & Bench"
+    },
+    {
+      "id": "FPR",
+      "name": "F1 · Protocol & RAG"
+    },
+    {
+      "id": "FMR",
+      "name": "F2 · MeMo Replica"
+    },
+    {
+      "id": "FME",
+      "name": "F3 · Mutation Engine"
+    },
+    {
+      "id": "FCD",
+      "name": "F4 · Calibration & Drift"
+    },
+    {
+      "id": "FP",
+      "name": "F5 · Paper"
+    },
+    {
+      "id": "GT",
+      "name": "Gates"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "FFB-01",
+      "title": "Run Zero-Memory Executive & Base SLM contamination check",
+      "state": "proposed",
+      "group": "FFB",
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Verify SynthMeMo-Bench v1 has zero pretraining contamination. Run `memo2 check-contamination` with Gemini Flash (Zero-Memory Executive) and evaluate untuned Qwen2.5-1.5B-Instruct on Kaggle. Acceptance: both controls score <5% EM on Retain-Test; results logged to MLflow."
+    },
+    {
+      "id": "FFB-02",
+      "title": "Verify Colab/Kaggle artifact sync pipeline",
+      "state": "proposed",
+      "group": "FFB",
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Run notebooks/01_colab_kaggle_runner.ipynb end-to-end on Kaggle T4 (or Colab L4), verify `uv sync --extra gpu` and round-trip upload/download of a dummy checkpoint + MLflow SQLite run to HF Hub / Google Drive. Acceptance: zero hardcoded paths/secrets; clean top-to-bottom run."
+    },
+    {
+      "id": "GT-01",
+      "title": "Gate 0 — Benchmark integrity and zero-contamination sign-off",
+      "state": "proposed",
+      "group": "GT",
+      "deps": ["FFB-01", "FFB-02"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Human Go/No-Go gate for Phase 0. Check: pytest/ruff/mypy green, 0% Cal/Test overlap verified, Zero-Memory Executive & Base SLM <5% EM on Retain-Test, and Colab/Kaggle artifact sync working."
+    },
+    {
+      "id": "FPR-01",
+      "title": "Implement structured multi-turn Executive-Memory loop",
+      "state": "proposed",
+      "group": "FPR",
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Build src/memo2/executive/loop.py with closed-world JSON action schema (query_memory / final_answer), T_max=4 turns, max 1 reformulation on [NOT_IN_MEMORY], and mandatory abstention propagation. Acceptance: unit tests cover JSON error recovery, turn cap, and abstention propagation."
+    },
+    {
+      "id": "FPR-02",
+      "title": "Implement Hybrid RAG baseline with calibrated reranker abstention",
+      "state": "proposed",
+      "group": "FPR",
+      "deps": ["FPR-01"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Build src/memo2/baselines/hybrid_rag.py combining BM25 + BAAI/bge-base-en-v1.5 (FAISS) with RRF and BAAI/bge-reranker-v2-m3, plus Split Conformal abstention threshold tuned strictly on Cal. Support instant index rebuild between t0 and t1. Acceptance: smoke tests pass and t0/t1 indices return distinct answers on Update/Forget docs."
+    },
+    {
+      "id": "FPR-03",
+      "title": "Run Phase 1 evaluation harness and log RAG baselines to MLflow",
+      "state": "proposed",
+      "group": "FPR",
+      "deps": ["GT-01", "FPR-02"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Build src/memo2/eval/metrics.py and runner.py (EM, Token-F1, OOC abstention, tokens, p50/p95 latency) and run Executive + Hybrid RAG on SynthMeMo-Bench t0 and t1. Acceptance: MLflow runs logged with commit hash and seed."
+    },
+    {
+      "id": "GT-02",
+      "title": "Gate 1 — Protocol and RAG baseline sign-off",
+      "state": "proposed",
+      "group": "GT",
+      "deps": ["FPR-03"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Human Go/No-Go gate for Phase 1. Verify Executive + Hybrid RAG baseline metrics on t0 and t1 are logged cleanly in MLflow with calibrated OOC abstention."
+    },
+    {
+      "id": "FMR-01",
+      "title": "Build MeMo 5-step reflection synthesis pipeline",
+      "state": "proposed",
+      "group": "FMR",
+      "deps": ["GT-01"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Implement src/memo2/synthesis/reflections.py (extract -> consolidate -> verify -> direct+inverse entity surfacing -> cross-doc synthesis) using CachedGeminiClient. Ingest raw document text only (zero leakage from graph/QA splits). Run isolated synthesis for t0 docs, Forget, Update_new, and Add partitions. Acceptance: 30-sample manual grounding audit passes."
+    },
+    {
+      "id": "FMR-02",
+      "title": "Implement SLM inference backend with native uncertainty hooks",
+      "state": "proposed",
+      "group": "FMR",
+      "deps": ["FPR-01"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Build src/memo2/memory/inference.py and backend.py exposing LocalSLMBackend with greedy token log-probs, answer-span entropy, top-1/top-2 margin, layer 0.75L hidden-state capture, and batched K=5 sampling. Acceptance: CPU mock + tiny-model unit tests verify shapes and zero NaNs."
+    },
+    {
+      "id": "FMR-03",
+      "title": "Train Base Memory LoRA (1.5B & 3B) and 1.5B Full-SFT control",
+      "state": "proposed",
+      "group": "FMR",
+      "deps": ["FMR-01", "FMR-02", "GT-02"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Implement src/memo2/memory/trainer.py (transformers+peft+trl, Attn+MLP all-linear, r=32/64, rslora). Train Qwen2.5-1.5B-Instruct on Kaggle and Qwen2.5-3B-Instruct + 1.5B Full-SFT control on Colab Pro. Fit and export pre-mutation Split Conformal threshold tau_hat_t0 on Cal (answer-span entropy) for Phase 3 CBU. Acceptance: >=+55pp over Base SLM, >=75% 1-hop / >=60% 2-hop EM on Retain-Test; LoRA vs Full-SFT gap and tau_hat_t0 artifact logged in MLflow.",
+      "notes": [
+        {
+          "at": "2026-12-02T19:06:38Z",
+          "by": "antigravity",
+          "text": "Pivot P1: export pre-mutation tau_hat_t0 on Cal so Phase 3 CBU has the frozen conformal boundary."
+        }
+      ]
+    },
+    {
+      "id": "GT-03",
+      "title": "Gate 2 — MeMo replica accuracy and LoRA-gap sign-off",
+      "state": "proposed",
+      "group": "GT",
+      "deps": ["FMR-03"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Human Go/No-Go gate for Phase 2. Confirm Base Memory LoRA meets 1-hop/2-hop Retain targets, reflection audit passes, and LoRA vs Full-SFT gap is documented."
+    },
+    {
+      "id": "FME-01",
+      "title": "Implement exact Delta-W weight ops and Task Negation",
+      "state": "proposed",
+      "group": "FME",
+      "deps": ["GT-03"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Build src/memo2/mutation/weight_ops.py and task_negation.py reconstructing full Delta-W = (alpha/r) B A, sign-masked trimmed negation, TIES/DARE merging, and truncated SVD refactorization (cross-checked against peft ties_svd / dare_ties_svd). Acceptance: numerical unit tests verify exact identity and zero bilinear cross-terms."
+    },
+    {
+      "id": "FME-02",
+      "title": "Implement SimNPO+KL, Localized ME+KL, SimNPO+IdK+KL, and Conformal-Boundary Unlearning (CBU)",
+      "state": "proposed",
+      "group": "FME",
+      "deps": ["GT-03"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Build src/memo2/mutation/unlearn_trainer.py supporting four gradient unlearning objectives anchored on frozen pre-mutation reference adapter with Retain validation PPL watchdog (>10% drift): (1) SimNPO+KL (arXiv:2410.07163), (2) Localized answer-span Entropy Maximization+KL, (3) SimNPO+IdK+KL, and (4) novel Conformal-Boundary Unlearning (CBU: hinge-anchoring answer-span entropy around frozen tau_hat_t0 +/- m). Acceptance: CPU synthetic logit unit tests pass for all 4 losses; GPU runs show monotonic forget drop without collapse.",
+      "notes": [
+        {
+          "at": "2026-12-02T19:06:39Z",
+          "by": "antigravity",
+          "text": "Pivot P1: upgraded NPO to SimNPO + Localized ME baselines and added novel CBU hinge objective."
+        }
+      ]
+    },
+    {
+      "id": "FME-03",
+      "title": "Train Retrain Oracle + Monolithic SLM ripple control and benchmark all mutation pipelines",
+      "state": "proposed",
+      "group": "FME",
+      "deps": ["FME-01", "FME-02"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Train Retrain Oracle from scratch on Retain U Update_new U Add, plus a Monolithic Mutated SLM baseline (direct 2-hop inference without Executive decomposition) on the same SynthMeMo-Bench splits. Run Forget, Add (inherited MeMo Sec. 4.3 ties_svd/dare_ties_svd baseline), and Contradictory Update (Unlearn -> Merge) across Task Negation Delta-W, SimNPO+KL, Localized ME+KL, SimNPO+IdK+KL, and CBU. Measure Old-Fact Leakage (direct, paraphrase, inverse), Forget Quality vs Oracle, Update Accuracy, Decoupled vs Monolithic 2-hop Ripple Consistency, and Retain drop/PPL. Acceptance: >=1 method hits <15% leakage, >=75% update acc, <5pp retain drop; decoupled vs monolithic ripple gap quantified.",
+      "notes": [
+        {
+          "at": "2026-12-02T19:06:39Z",
+          "by": "antigravity",
+          "text": "Pivot P1: added Monolithic SLM ripple baseline and demoted additive merging to inherited MeMo Sec. 4.3 baseline."
+        }
+      ]
+    },
+    {
+      "id": "GT-04",
+      "title": "Gate 3 — Mutation efficacy and adversarial forget audit",
+      "state": "proposed",
+      "group": "GT",
+      "deps": ["FME-03"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Human Go/No-Go gate for Phase 3. Manually inspect 20 paraphrased/reversed Forget-Test outputs and verify quantitative forget/update/retain/ripple thresholds in MLflow."
+    },
+    {
+      "id": "FCD-01",
+      "title": "Audit Squeezing-Induced Abstention Bypass across 3-family uncertainty scorers",
+      "state": "proposed",
+      "group": "FCD",
+      "deps": ["GT-04"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Build src/memo2/calibration/uncertainty.py implementing Answer-Span Entropy + Min-Margin, Semantic Entropy (K=5 + cross-encoder/nli-deberta-v3-xsmall), and L2 Hidden-State Probe fit on Cal-Train. Explicitly measure Squeezing-Induced Abstention Bypass (fraction of forgotten queries with low single-pass entropy producing confident alternative hallucinations that bypass abstention and poison the Executive) across SimNPO, Localized ME, IdK, and CBU. Acceptance: AUROC, AURC, and Bypass Rate logged across Entity-OOC, Near-OOC, and Forgotten queries.",
+      "notes": [
+        {
+          "at": "2026-12-02T19:06:39Z",
+          "by": "antigravity",
+          "text": "Pivot P1: centered uncertainty ablation on Squeezing-Induced Abstention Bypass and Executive Poisoning."
+        }
+      ]
+    },
+    {
+      "id": "FCD-02",
+      "title": "Implement Split, Mondrian & Multi-Turn Conformal Risk Control and CBU Drift study",
+      "state": "proposed",
+      "group": "FCD",
+      "deps": ["FCD-01"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Build src/memo2/calibration/conformal.py and gate.py. Fit tau_hat(alpha) strictly on Cal for alpha in {0.05, 0.10, 0.15}, plus Mondrian group-conditional thresholds (1-hop vs 2-hop) and MiCP/CompCRC-style multi-turn risk budgeting (alpha/T). Measure (1) pre-mutation Test risk/coverage, (2) post-mutation drift reusing frozen tau_hat_t0 across SimNPO vs Localized ME vs CBU (testing whether CBU preserves frozen tau_hat_t0 validity without recalibration), and (3) recalibration sample efficiency. Acceptance: Monte Carlo coverage tests pass; OOC-Test >=80% abstention (or risk <= alpha+0.02) at >=80% Retain coverage.",
+      "notes": [
+        {
+          "at": "2026-12-02T19:06:39Z",
+          "by": "antigravity",
+          "text": "Pivot P1: added MiCP-style multi-turn risk budgeting and direct CBU vs baseline frozen-threshold drift test."
+        }
+      ]
+    },
+    {
+      "id": "GT-05",
+      "title": "Gate 4 — Conformal abstention and post-mutation drift sign-off",
+      "state": "proposed",
+      "group": "GT",
+      "deps": ["FCD-02"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Human Go/No-Go gate for Phase 4. Confirm calibration cleanly turns NPO unlearning into [NOT_IN_MEMORY] abstention, meets OOC/Retain trade-off, and quantifies drift + recovery."
+    },
+    {
+      "id": "FP-01",
+      "title": "Run 3-seed final sweeps (1.5B & 3B) and external validity on zero-knowledge MuSiQue",
+      "state": "proposed",
+      "group": "FP",
+      "deps": ["GT-05"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Build src/memo2/data/musique_filter.py for zero-knowledge filtering (~100 docs). Execute 3-seed final experiments across Hybrid RAG, Monolithic SLM Editing, Standard MeMo, Retrain Oracle, SimNPO+KL, Localized ME+KL, SimNPO+IdK+KL, and CBU with 1000-resample bootstrap 95% CIs and McNemar/Mann-Whitney tests. Acceptance: all MLflow runs and Pareto latency/token/GPU-sec tables generated.",
+      "notes": [
+        {
+          "at": "2026-12-02T19:06:39Z",
+          "by": "antigravity",
+          "text": "Pivot P1: added Monolithic SLM, Localized ME, SimNPO, and CBU to final 3-seed matrix."
+        }
+      ]
+    },
+    {
+      "id": "FP-02",
+      "title": "Build interactive CLI demo and automated figure/table report generator",
+      "state": "proposed",
+      "group": "FP",
+      "deps": ["FP-01"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Implement `memo2 demo` (interactive CLI showing Executive decomposition, Memory answer/uncertainty, live mutation, and [NOT_IN_MEMORY] abstention) and src/memo2/eval/report.py generating Risk-Coverage curves and LaTeX/Markdown tables from MLflow."
+    },
+    {
+      "id": "FP-03",
+      "title": "Draft 6-8 page IMRaD paper: Conformal-Boundary Unlearning for Decoupled Parametric Memory",
+      "state": "proposed",
+      "group": "FP",
+      "deps": ["FP-02"],
+      "at": "2026-12-02T18:43:30Z",
+      "by": "antigravity",
+      "desc": "Write docs/paper_draft.md (then LaTeX) structured around P1's three unclaimed contributions: (1) first destructive/contradictory mutation & decoupled vs monolithic 2-hop ripple study on MeMo (distinguished from MeMo Sec. 4.3 additive merging), (2) Squeezing-Induced Abstention Bypass & Post-Mutation Conformal Drift diagnosis, and (3) Conformal-Boundary Unlearning (CBU). Cite 2024-2026 prior art accurately (arXiv:2605.15156, 2410.07163, 2510.19422, 2501.19403, 2508.03245, 2602.03787, 2604.01413). Acceptance: every table and figure traces directly to MLflow run IDs.",
+      "notes": [
+        {
+          "at": "2026-12-02T19:06:39Z",
+          "by": "antigravity",
+          "text": "Pivot P1: reframed paper narrative around genuine first-mover contributions and 2025-2026 related work."
+        }
+      ]
+    }
+  ]
+}

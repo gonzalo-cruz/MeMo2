@@ -1,0 +1,17 @@
+---
+description: "Core project context for Calibrated & Mutable MeMo (MeMo2)"
+alwaysApply: true
+---
+
+# MeMo2 — Project Context
+
+- **Goal:** Independent research repo implementing *Calibrated & Mutable MeMo* (extending `arXiv:2605.15156` with exact ΔW weight-space unlearning/merging + conformally calibrated `[NOT_IN_MEMORY]` abstention on Qwen2.5-1.5B/3B).
+- **Specs:** Read `docs/00-plan.md` (roadmap & Go/No-Go gates) and `docs/01-architecture.md` (math & invariants). Track state in `kanvas.json`.
+- **Language:** 100% English (code, docs, benchmark, prompts, paper).
+- **Hardware split:** Local CPU runs tests, benchmark generation, calibration math, and Gemini API calls; GPU training/eval runs on Kaggle (1.5B) and Colab Pro (3B / Full-SFT) via thin launchers in `notebooks/`.
+- **Non-negotiables:**
+  1. Never operate directly on LoRA $(A, B)$ matrices — always reconstruct $\Delta W = (\alpha / r) B A$ first.
+  2. Never leak `Test` splits or graph edges into reflection synthesis or conformal threshold calibration (`Cal` only).
+  3. Zero business logic inside `.ipynb` notebooks.
+  4. Never commit `.env`, API keys, or checkpoints.
+- **Commands:** `uv sync --extra dev`, `uv run pytest`, `uv run ruff check src tests`, `uv run mypy src`, `uv run memo2 --help`.
