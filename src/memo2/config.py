@@ -78,6 +78,7 @@ class RuntimeSettings(BaseSettings):
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
     hf_token: str | None = Field(default=None, alias="HF_TOKEN")
     memo2_hf_repo: str | None = Field(default=None, alias="MEMO2_HF_REPO")
+    memo2_drive_dir: Path | None = Field(default=None, alias="MEMO2_DRIVE_DIR")
     executive_model: str = Field(
         default="gemini-2.5-flash", alias="MEMO2_EXECUTIVE_MODEL"
     )

@@ -70,6 +70,11 @@
           "at": "2026-12-05T17:50:25Z",
           "by": "Hydrogen AI Pro",
           "text": "Implemented MLflow logging and the Base SLM contamination CLI (`memo2 check-slm-contamination`) needed for both Gate 0 controls; live GPU execution on Colab/Kaggle remains for the human to run before marking done.\n\nWhat changed:\n- Added `make_hf_slm_generator`, `run_base_slm_contamination_check`, shared `_evaluate_contamination` loop, and `log_contamination_to_mlflow` in `src/memo2/eval/contamination.py`.\n- Updated `memo2 check-contamination` (optional `--limit` defaulting to all Retain-Test QAs, MLflow logging) and added `memo2 check-slm-contamination` in `src/memo2/cli.py`.\n- Added unit/CLI tests with mocked Executive/SLM predictors and temporary SQLite MLflow tracking in `tests/test_gemini_cache.py` and `tests/test_cli.py`, plus `torch.*`/`transformers.*` mypy overrides in `pyproject.toml`.\n\nVerified locally (CPU, mocked predictors):\n- `uv run memo2 inspect-bench data/generated/bench_v1` -> PASSED (0 violations, 229 Retain-Test QAs)\n- `uv run ruff check src tests` -> passed\n- `uv run ruff format --check src tests` -> passed (14 files)\n- `uv run mypy src` -> passed (11 source files)\n- `uv run pytest -v` -> 13 passed\n\nTo check / run before accepting done:\n1. Commit & push these changes so Colab/Kaggle can clone them via `notebooks/01_colab_kaggle_runner.ipynb`.\n2. On Kaggle/Colab, regenerate the benchmark and run both controls (`<5%` EM on Retain-Test, logged to MLflow):\n   - Base SLM (`1.5B` on Kaggle T4): `uv run memo2 check-slm-contamination data/generated/bench_v1 --model Qwen/Qwen2.5-1.5B-Instruct --dtype fp16`\n   - Open-weights Executive (Colab L4/A100): `uv run memo2 check-slm-contamination data/generated/bench_v1 --model Qwen/Qwen2.5-7B-Instruct --dtype bf16`"
+        },
+        {
+          "at": "2026-12-05T17:54:57Z",
+          "by": "Reviewer",
+          "text": "Code review of commit e2b56fd (contamination.py, cli.py, pyproject.toml, tests).\n\nVerified locally: ruff check PASS, ruff format --check PASS (14 files), mypy strict PASS (11 files), pytest 13/13 PASS. The refactor into a shared _evaluate_contamination loop is clean; ContaminationResult gains backend/model_name/records with defaults (backward compatible); MLflow logging covers params, metrics, and a per-question JSON artifact; tests exercise both backends end-to-end via CliRunner with a real SQLite tracking store and assert two runs with distinct backends. No secrets touched; GEMINI_API_KEY only via RuntimeSettings, dummy value in tests.\n\nMain finding: acceptance criteria are NOT yet met. The task requires both controls scoring <5% EM on Retain-Test with results logged to MLflow; only the code path exists, verified with mocked predictors. The live open-weights Executive run (Colab) and Base SLM 1.5B run (Kaggle) are still pending, per the worker's own note. GT-01 Gate 0 sign-off cannot proceed on this evidence alone — keep FFB-01 open until both live runs land and their MLflow runs are checked.\n\nMinor defects (non-blocking):\n1. _load_retain_test_qas can return [] (wrong/empty bundle); _evaluate_contamination then raises a raw ValueError traceback in the CLI instead of a clean Typer error. No graceful handling or test for the empty-QA path.\n2. Untested error branches in make_hf_slm_generator: RuntimeError without GPU extras and ValueError on bad dtype have no coverage (would need import mocking on CPU - acceptable, but note it).\n3. check-contamination --limit default changed 30 -> all 229 Retain-Test QAs; matches the acceptance spec and help text documents it, but be aware it changes the default cost profile for the Gemini path.\n4. records field logs full benchmark question/answer text into the MLflow artifact (contamination_result.json). Synthetic data so no leak risk, but mlflow.db on shared Kaggle/Colab sessions will carry the full bench text - fine to keep, just be deliberate before uploading mlflow.db anywhere.\n\nScope check: pyproject mypy overrides for torch.*/transformers.* are minimal and necessary. No scope creep beyond the two CLI commands + logging. Working-tree kanvas.json diff (FFB-02 started) is unrelated to this task."
         }
       ],
       "started": {
@@ -80,11 +85,15 @@
     {
       "id": "FFB-02",
       "title": "Verify Colab/Kaggle artifact sync pipeline",
-      "state": "todo",
+      "state": "doing",
       "group": "FFB",
       "at": "2026-12-02T18:43:30Z",
       "by": "antigravity",
-      "desc": "Run notebooks/01_colab_kaggle_runner.ipynb end-to-end on Kaggle T4 (or Colab L4), verify `uv sync --extra gpu` and round-trip upload/download of a dummy checkpoint + MLflow SQLite run to HF Hub / Google Drive. Acceptance: zero hardcoded paths/secrets; clean top-to-bottom run."
+      "desc": "Run notebooks/01_colab_kaggle_runner.ipynb end-to-end on Kaggle T4 (or Colab L4), verify `uv sync --extra gpu` and round-trip upload/download of a dummy checkpoint + MLflow SQLite run to HF Hub / Google Drive. Acceptance: zero hardcoded paths/secrets; clean top-to-bottom run.",
+      "started": {
+        "at": "2026-12-05T17:54:11Z",
+        "by": "Hydrogen AI Pro"
+      }
     },
     {
       "id": "GT-01",

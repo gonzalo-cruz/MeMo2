@@ -25,6 +25,13 @@ from memo2.eval.contamination import (
 )
 from memo2.executive.client import CachedGeminiClient
 from memo2.schemas import BenchmarkMetadata, Partition, QAItem
+from memo2.sync import (
+    SyncBackend,
+    pull_artifacts,
+    push_artifacts,
+    resolve_stores,
+    run_sync_smoke_test,
+)
 
 app = typer.Typer(
     name="memo2",
@@ -310,6 +317,251 @@ def check_slm_contamination_cmd(
         log_mlflow=log_mlflow,
         extra_params={"dtype": dtype, "max_new_tokens": max_new_tokens},
     )
+
+
+def _parse_sync_backend(backend: str) -> SyncBackend:
+    """Validate backend CLI string against supported SyncBackend values."""
+    normalized = backend.strip().lower()
+    if normalized == "auto":
+        return "auto"
+    if normalized == "hf":
+        return "hf"
+    if normalized == "drive":
+        return "drive"
+    if normalized == "both":
+        return "both"
+    console.print(
+        f"[bold red]Invalid backend {backend!r}.[/bold red] "
+        "Expected one of: auto, hf, drive, both."
+    )
+    raise typer.Exit(code=2)
+
+
+@app.command("sync-push")
+def sync_push_cmd(
+    remote_prefix: Annotated[
+        str,
+        typer.Option("--prefix", "-p", help="Remote path prefix inside store."),
+    ] = "artifacts",
+    checkpoint_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--checkpoint-dir",
+            help="Optional local checkpoint directory to upload.",
+        ),
+    ] = None,
+    mlflow_uri: Annotated[
+        str | None,
+        typer.Option(
+            "--mlflow-uri",
+            help="Override MLflow tracking URI (defaults to MLFLOW_TRACKING_URI).",
+        ),
+    ] = None,
+    include_mlruns: Annotated[
+        bool,
+        typer.Option(
+            "--include-mlruns/--no-mlruns",
+            help="Also upload sibling mlruns directory when present.",
+        ),
+    ] = True,
+    backend: Annotated[
+        str,
+        typer.Option(
+            "--backend",
+            "-b",
+            help="Sync backend: auto, hf, drive, or both.",
+        ),
+    ] = "auto",
+    drive_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--drive-dir",
+            help="Override MEMO2_DRIVE_DIR for Google Drive / local directory sync.",
+        ),
+    ] = None,
+    hf_repo: Annotated[
+        str | None,
+        typer.Option("--hf-repo", help="Override MEMO2_HF_REPO (owner/repo)."),
+    ] = None,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+) -> None:
+    """Upload checkpoints and MLflow SQLite snapshots to HF Hub / Google Drive."""
+    _configure_logging(verbose)
+    settings = RuntimeSettings()
+    sync_backend = _parse_sync_backend(backend)
+    try:
+        stores = resolve_stores(
+            backend=sync_backend,
+            hf_token=settings.hf_token,
+            hf_repo=hf_repo or settings.memo2_hf_repo,
+            drive_dir=drive_dir or settings.memo2_drive_dir,
+        )
+        results = push_artifacts(
+            stores=stores,
+            remote_prefix=remote_prefix,
+            checkpoint_dir=checkpoint_dir,
+            mlflow_tracking_uri=mlflow_uri or settings.mlflow_tracking_uri,
+            include_mlruns=include_mlruns,
+        )
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        console.print(f"[bold red]Sync push failed:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    for res in results:
+        console.print(
+            f"[green]Pushed[/green] backend=[cyan]{res.backend}[/cyan] "
+            f"prefix=[cyan]{res.remote_prefix}[/cyan] "
+            f"ckpt_files={len(res.checkpoint_files)} "
+            f"mlflow_db={res.mlflow_db_synced} "
+            f"mlruns_files={len(res.mlruns_files)}"
+        )
+
+
+@app.command("sync-pull")
+def sync_pull_cmd(
+    remote_prefix: Annotated[
+        str,
+        typer.Option("--prefix", "-p", help="Remote path prefix inside store."),
+    ] = "artifacts",
+    checkpoint_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--checkpoint-dir",
+            help="Destination directory for restored checkpoint files.",
+        ),
+    ] = None,
+    mlflow_uri: Annotated[
+        str | None,
+        typer.Option(
+            "--mlflow-uri",
+            help="Destination SQLite tracking URI (defaults to MLFLOW_TRACKING_URI).",
+        ),
+    ] = None,
+    mlflow_db_name: Annotated[
+        str,
+        typer.Option(
+            "--mlflow-db-name",
+            help="Remote SQLite filename under {prefix}/mlflow/.",
+        ),
+    ] = "mlflow.db",
+    mlruns_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--mlruns-dir",
+            help="Optional local destination directory for mlruns.",
+        ),
+    ] = None,
+    backend: Annotated[
+        str,
+        typer.Option(
+            "--backend",
+            "-b",
+            help="Source backend: auto, hf, or drive.",
+        ),
+    ] = "auto",
+    drive_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--drive-dir",
+            help="Override MEMO2_DRIVE_DIR for Google Drive / local directory sync.",
+        ),
+    ] = None,
+    hf_repo: Annotated[
+        str | None,
+        typer.Option("--hf-repo", help="Override MEMO2_HF_REPO (owner/repo)."),
+    ] = None,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+) -> None:
+    """Download checkpoints and MLflow SQLite snapshots from HF Hub / Google Drive."""
+    _configure_logging(verbose)
+    settings = RuntimeSettings()
+    sync_backend = _parse_sync_backend(backend)
+    if sync_backend == "both":
+        console.print(
+            "[bold red]Use a single source backend for sync-pull (auto, hf, or drive).[/bold red]"
+        )
+        raise typer.Exit(code=2)
+    try:
+        stores = resolve_stores(
+            backend=sync_backend,
+            hf_token=settings.hf_token,
+            hf_repo=hf_repo or settings.memo2_hf_repo,
+            drive_dir=drive_dir or settings.memo2_drive_dir,
+        )
+        res = pull_artifacts(
+            store=stores[0],
+            remote_prefix=remote_prefix,
+            checkpoint_dir=checkpoint_dir,
+            mlflow_tracking_uri=mlflow_uri or settings.mlflow_tracking_uri,
+            mlflow_db_filename=mlflow_db_name,
+            mlruns_dir=mlruns_dir,
+        )
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        console.print(f"[bold red]Sync pull failed:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[green]Pulled[/green] backend=[cyan]{res.backend}[/cyan] "
+        f"prefix=[cyan]{res.remote_prefix}[/cyan] "
+        f"ckpt_files={len(res.checkpoint_files)} "
+        f"mlflow_db={res.mlflow_db_synced} "
+        f"mlruns_files={len(res.mlruns_files)}"
+    )
+
+
+@app.command("sync-smoke-test")
+def sync_smoke_test_cmd(
+    remote_prefix: Annotated[
+        str | None,
+        typer.Option("--prefix", "-p", help="Optional remote prefix for smoke test."),
+    ] = None,
+    backend: Annotated[
+        str,
+        typer.Option(
+            "--backend",
+            "-b",
+            help="Target backend(s): auto, hf, drive, or both.",
+        ),
+    ] = "auto",
+    drive_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--drive-dir",
+            help="Override MEMO2_DRIVE_DIR for Google Drive / local directory sync.",
+        ),
+    ] = None,
+    hf_repo: Annotated[
+        str | None,
+        typer.Option("--hf-repo", help="Override MEMO2_HF_REPO (owner/repo)."),
+    ] = None,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+) -> None:
+    """Verify round-trip upload/download of a dummy checkpoint and MLflow SQLite run."""
+    _configure_logging(verbose)
+    settings = RuntimeSettings()
+    sync_backend = _parse_sync_backend(backend)
+    try:
+        stores = resolve_stores(
+            backend=sync_backend,
+            hf_token=settings.hf_token,
+            hf_repo=hf_repo or settings.memo2_hf_repo,
+            drive_dir=drive_dir or settings.memo2_drive_dir,
+        )
+        report = run_sync_smoke_test(stores=stores, remote_prefix=remote_prefix)
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        console.print(f"[bold red]Sync smoke test failed:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    for res in report.results:
+        console.print(
+            f"Backend=[cyan]{res.backend}[/cyan] | prefix=[cyan]{res.remote_prefix}[/cyan] | "
+            f"ckpt_ok={res.checkpoint_verified} | mlflow_ok={res.mlflow_run_verified} | "
+            f"files={res.verified_files} | run_id={res.run_id}"
+        )
+    if not report.passed:
+        console.print("[bold red]Sync smoke test FAILED.[/bold red]")
+        raise typer.Exit(code=1)
+    console.print("[bold green]Sync smoke test PASSED.[/bold green]")
 
 
 if __name__ == "__main__":
