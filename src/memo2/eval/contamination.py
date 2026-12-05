@@ -1,12 +1,13 @@
-"""Benchmark integrity audit and Zero-Memory Executive contamination check."""
+"""Benchmark integrity audit and Zero-Memory / Base SLM contamination checks."""
 
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from memo2.data.doc_renderer import load_documents, load_qas
 from memo2.executive.client import CachedGeminiClient
@@ -152,9 +153,22 @@ def audit_benchmark_invariants(bundle_dir: Path) -> AuditReport:
     )
 
 
-class ContaminationResult(BaseModel):
-    """Summary of Zero-Memory Executive contamination control."""
+class ContaminationRecord(BaseModel):
+    """Per-question prediction record from a contamination probe."""
 
+    qid: str
+    question: str
+    answer_t0: str
+    prediction: str
+    exact_match: bool
+    abstained: bool
+
+
+class ContaminationResult(BaseModel):
+    """Summary of Zero-Memory Executive or Base SLM contamination control."""
+
+    backend: str = "zero_memory_executive"
+    model_name: str = ""
     evaluated: int
     exact_matches: int
     abstentions: int
@@ -163,13 +177,90 @@ class ContaminationResult(BaseModel):
     total_completion_tokens: int
     cache_hits: int
     passed_threshold: bool
+    records: list[ContaminationRecord] = Field(default_factory=list)
 
+
+SLMGenerateFn = Callable[[str, str], tuple[str, int, int]]
 
 _CONTAMINATION_SYSTEM_PROMPT = (
     "You are being evaluated in a strict closed-book knowledge test. "
     "Answer the user's question with ONLY the exact entity name, year, or code. "
     f"If you do not genuinely know the answer, output exactly {ABSTENTION_TOKEN}."
 )
+
+
+def _evaluate_contamination(
+    qas: list[QAItem],
+    predict_fn: Callable[[QAItem], tuple[str, int, int, bool]],
+    max_allowed_em: float,
+    backend: str,
+    model_name: str,
+) -> ContaminationResult:
+    """Run shared contamination evaluation loop across any closed-book predictor."""
+    target_qas = [q for q in qas if q.answer_t0 is not None]
+    if not target_qas:
+        raise ValueError("No QA items with non-null answer_t0 supplied.")
+
+    em_count = 0
+    abstentions = 0
+    prompt_toks = 0
+    comp_toks = 0
+    cache_hits = 0
+    records: list[ContaminationRecord] = []
+
+    for qa in target_qas:
+        raw_text, p_toks, c_toks, is_hit = predict_fn(qa)
+        prompt_toks += p_toks
+        comp_toks += c_toks
+        if is_hit:
+            cache_hits += 1
+
+        pred = raw_text.strip()
+        is_abstained = ABSTENTION_TOKEN in pred
+        is_em = (
+            not is_abstained
+            and qa.answer_t0 is not None
+            and exact_match(pred, qa.answer_t0)
+        )
+        if is_abstained:
+            abstentions += 1
+        elif is_em:
+            em_count += 1
+
+        records.append(
+            ContaminationRecord(
+                qid=qa.qid,
+                question=qa.question,
+                answer_t0=qa.answer_t0 or "",
+                prediction=pred,
+                exact_match=is_em,
+                abstained=is_abstained,
+            )
+        )
+
+    em_rate = em_count / len(target_qas)
+    logger.info(
+        "Contamination check (%s/%s): %d/%d EM (%.2f%%), %d abstentions.",
+        backend,
+        model_name or "default",
+        em_count,
+        len(target_qas),
+        em_rate * 100.0,
+        abstentions,
+    )
+    return ContaminationResult(
+        backend=backend,
+        model_name=model_name,
+        evaluated=len(target_qas),
+        exact_matches=em_count,
+        abstentions=abstentions,
+        exact_match_rate=em_rate,
+        total_prompt_tokens=prompt_toks,
+        total_completion_tokens=comp_toks,
+        cache_hits=cache_hits,
+        passed_threshold=em_rate < max_allowed_em,
+        records=records,
+    )
 
 
 def run_zero_memory_contamination_check(
@@ -187,47 +278,193 @@ def run_zero_memory_contamination_check(
     Returns:
         ContaminationResult with EM rate, abstention count, and pass/fail flag.
     """
-    target_qas = [q for q in qas if q.answer_t0 is not None]
-    if not target_qas:
-        raise ValueError("No QA items with non-null answer_t0 supplied.")
 
-    em_count = 0
-    abstentions = 0
-    prompt_toks = 0
-    comp_toks = 0
-    cache_hits = 0
-
-    for qa in target_qas:
+    def _predict(qa: QAItem) -> tuple[str, int, int, bool]:
         res = client.generate(
             user_prompt=qa.question,
             system_prompt=_CONTAMINATION_SYSTEM_PROMPT,
             temperature=0.0,
         )
-        prompt_toks += res.prompt_tokens
-        comp_toks += res.completion_tokens
-        if res.cache_hit:
-            cache_hits += 1
-        pred = res.text.strip()
-        if ABSTENTION_TOKEN in pred:
-            abstentions += 1
-        elif qa.answer_t0 is not None and exact_match(pred, qa.answer_t0):
-            em_count += 1
+        return (res.text, res.prompt_tokens, res.completion_tokens, res.cache_hit)
 
-    em_rate = em_count / len(target_qas)
-    logger.info(
-        "Contamination check: %d/%d EM (%.2f%%), %d abstentions.",
-        em_count,
-        len(target_qas),
-        em_rate * 100.0,
-        abstentions,
+    return _evaluate_contamination(
+        qas=qas,
+        predict_fn=_predict,
+        max_allowed_em=max_allowed_em,
+        backend="zero_memory_executive",
+        model_name=client.model,
     )
-    return ContaminationResult(
-        evaluated=len(target_qas),
-        exact_matches=em_count,
-        abstentions=abstentions,
-        exact_match_rate=em_rate,
-        total_prompt_tokens=prompt_toks,
-        total_completion_tokens=comp_toks,
-        cache_hits=cache_hits,
-        passed_threshold=em_rate < max_allowed_em,
+
+
+def make_hf_slm_generator(
+    model_name: str = "Qwen/Qwen2.5-1.5B-Instruct",
+    dtype: str = "auto",
+    max_new_tokens: int = 64,
+    device_map: str = "auto",
+) -> SLMGenerateFn:
+    """Build a greedy HuggingFace causal-LM generator for untuned SLM evaluation.
+
+    Args:
+        model_name: HuggingFace model identifier.
+        dtype: Precision string ("auto", "fp16", "bf16", or "fp32").
+        max_new_tokens: Maximum tokens to generate per question.
+        device_map: Transformers device_map setting (default "auto").
+
+    Returns:
+        Callable taking (system_prompt, user_prompt) and returning
+        (generated_text, prompt_tokens, completion_tokens).
+
+    Raises:
+        RuntimeError: If GPU/transformers dependencies are not installed.
+        ValueError: If dtype is unrecognized.
+    """
+    try:
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+    except ImportError as exc:
+        raise RuntimeError(
+            "Base SLM contamination check requires GPU dependencies "
+            "(torch, transformers). Install with `uv sync --extra gpu`."
+        ) from exc
+
+    dtype_map: dict[str, object] = {
+        "auto": "auto",
+        "fp16": torch.float16,
+        "bf16": torch.bfloat16,
+        "fp32": torch.float32,
+    }
+    if dtype not in dtype_map:
+        raise ValueError(
+            f"Unsupported dtype {dtype!r}; expected one of {sorted(dtype_map)}"
+        )
+
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    model = AutoModelForCausalLM.from_pretrained(
+        model_name,
+        torch_dtype=dtype_map[dtype],
+        device_map=device_map,
     )
+    model.eval()
+
+    def _generate(system_prompt: str, user_prompt: str) -> tuple[str, int, int]:
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        if hasattr(tokenizer, "apply_chat_template"):
+            prompt_text = tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True,
+            )
+        else:
+            prompt_text = f"{system_prompt}\n\nQuestion: {user_prompt}\nAnswer:"
+
+        encoded = tokenizer(prompt_text, return_tensors="pt").to(model.device)
+        prompt_len = int(encoded["input_ids"].shape[1])
+        with torch.inference_mode():
+            output_ids = model.generate(
+                **encoded,
+                max_new_tokens=max_new_tokens,
+                do_sample=False,
+                pad_token_id=tokenizer.eos_token_id,
+            )
+        gen_ids = output_ids[0, prompt_len:]
+        completion_text = str(
+            tokenizer.decode(gen_ids, skip_special_tokens=True)
+        ).strip()
+        return completion_text, prompt_len, int(gen_ids.shape[0])
+
+    return _generate
+
+
+def run_base_slm_contamination_check(
+    generate_fn: SLMGenerateFn,
+    qas: list[QAItem],
+    model_name: str = "Qwen/Qwen2.5-1.5B-Instruct",
+    max_allowed_em: float = 0.05,
+) -> ContaminationResult:
+    """Evaluate an untuned Base SLM on Retain-Test to verify <5% prior knowledge.
+
+    Args:
+        generate_fn: Callable returning (text, prompt_tokens, completion_tokens).
+        qas: Retain-Test QA items to probe.
+        model_name: Model identifier logged in the result.
+        max_allowed_em: Maximum acceptable Exact Match rate (default 0.05).
+
+    Returns:
+        ContaminationResult with EM rate, abstention count, and pass/fail flag.
+    """
+
+    def _predict(qa: QAItem) -> tuple[str, int, int, bool]:
+        text, p_toks, c_toks = generate_fn(_CONTAMINATION_SYSTEM_PROMPT, qa.question)
+        return (text, p_toks, c_toks, False)
+
+    return _evaluate_contamination(
+        qas=qas,
+        predict_fn=_predict,
+        max_allowed_em=max_allowed_em,
+        backend="base_slm",
+        model_name=model_name,
+    )
+
+
+def log_contamination_to_mlflow(
+    result: ContaminationResult,
+    tracking_uri: str,
+    experiment_name: str = "memo2-eval",
+    bundle_dir: Path | None = None,
+    max_allowed_em: float = 0.05,
+    extra_params: dict[str, str | int | float] | None = None,
+) -> str:
+    """Log contamination check parameters, metrics, and JSON report to MLflow.
+
+    Args:
+        result: Completed ContaminationResult.
+        tracking_uri: MLflow tracking URI (e.g. ``sqlite:///mlflow.db``).
+        experiment_name: MLflow experiment name (default ``memo2-eval``).
+        bundle_dir: Optional benchmark directory path recorded as a parameter.
+        max_allowed_em: Acceptance threshold logged alongside the run.
+        extra_params: Optional additional scalar parameters to log.
+
+    Returns:
+        Created MLflow run ID.
+    """
+    import mlflow
+
+    mlflow.set_tracking_uri(tracking_uri)
+    mlflow.set_experiment(experiment_name)
+
+    params: dict[str, str | int | float] = {
+        "backend": result.backend,
+        "model_name": result.model_name or "unknown",
+        "max_allowed_em": max_allowed_em,
+        "split": "retain_test",
+    }
+    if bundle_dir is not None:
+        params["bundle_dir"] = str(bundle_dir)
+    if extra_params:
+        params.update(extra_params)
+
+    abstention_rate = (
+        result.abstentions / result.evaluated if result.evaluated > 0 else 0.0
+    )
+    metrics: dict[str, float] = {
+        "evaluated": float(result.evaluated),
+        "exact_matches": float(result.exact_matches),
+        "abstentions": float(result.abstentions),
+        "exact_match_rate": result.exact_match_rate,
+        "abstention_rate": abstention_rate,
+        "total_prompt_tokens": float(result.total_prompt_tokens),
+        "total_completion_tokens": float(result.total_completion_tokens),
+        "cache_hits": float(result.cache_hits),
+        "passed_threshold": 1.0 if result.passed_threshold else 0.0,
+    }
+
+    run_name = f"contamination-{result.backend}"
+    with mlflow.start_run(run_name=run_name) as run:
+        mlflow.set_tags({"gate": "GT-01", "task": "FFB-01", "split": "retain_test"})
+        mlflow.log_params(params)
+        mlflow.log_metrics(metrics)
+        mlflow.log_dict(result.model_dump(mode="json"), "contamination_result.json")
+        return str(run.info.run_id)

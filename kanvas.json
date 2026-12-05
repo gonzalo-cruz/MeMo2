@@ -35,16 +35,52 @@
     {
       "id": "FFB-01",
       "title": "Run Zero-Memory Executive & Base SLM contamination check",
-      "state": "proposed",
+      "state": "review",
       "group": "FFB",
       "at": "2026-12-02T18:43:30Z",
       "by": "antigravity",
-      "desc": "Verify SynthMeMo-Bench v1 has zero pretraining contamination. Run `memo2 check-contamination` with Gemini Flash (Zero-Memory Executive) and evaluate untuned Qwen2.5-1.5B-Instruct on Kaggle. Acceptance: both controls score <5% EM on Retain-Test; results logged to MLflow."
+      "desc": "Verify SynthMeMo-Bench v1 has zero pretraining contamination. Run `memo2 check-contamination` with Gemini Flash (Zero-Memory Executive) and evaluate untuned Qwen2.5-1.5B-Instruct on Kaggle. Acceptance: both controls score <5% EM on Retain-Test; results logged to MLflow.",
+      "notes": [
+        {
+          "at": "2026-12-05T17:47:27Z",
+          "by": "Hydrogen AI Pro",
+          "text": "Implemented MLflow logging for contamination checks and added 'memo2 check-slm-contamination' (Qwen/Qwen2.5-1.5B-Instruct closed-book evaluator). Verified ruff check, ruff format --check, mypy, and pytest (13 passed) with mocked Executive/SLM and SQLite MLflow."
+        },
+        {
+          "at": "2026-12-05T17:47:27Z",
+          "by": "Hydrogen AI Pro",
+          "text": "Question: Code is ready and tested locally, but live controls cannot run from this CPU-only environment without secrets: (1) GEMINI_API_KEY is not set (.env missing) for 'memo2 check-contamination', and (2) Kaggle GPU access is needed to run 'memo2 check-slm-contamination data/generated/bench_v1 --dtype fp16'. Will you run both commands with your .env/Kaggle session (or supply GEMINI_API_KEY and confirm how you want to handle the Kaggle run)?"
+        },
+        {
+          "at": "2026-12-05T17:49:06Z",
+          "by": "Hydrogen AI Pro",
+          "text": "Human update: has no Gemini API key and needs a zero-cost path for the Executive check; will run the Base SLM check on Kaggle."
+        },
+        {
+          "at": "2026-12-05T17:49:06Z",
+          "by": "Hydrogen AI Pro",
+          "text": "Question: Which zero-cost option do you want for the Zero-Memory Executive check: (A) Google AI Studio free-tier GEMINI_API_KEY (and should I add RPM pacing / 429 backoff to CachedGeminiClient so 229 Retain-Test queries stay within free-tier rate limits), or (B) a local/Kaggle open-weights Executive (e.g., Qwen2.5-7B-Instruct or Ollama)?"
+        },
+        {
+          "at": "2026-12-05T17:50:25Z",
+          "by": "Hydrogen AI Pro",
+          "text": "Human decision: will run the open-weights Executive control on Colab (using existing Colab hours) and the Base SLM control on Kaggle."
+        },
+        {
+          "at": "2026-12-05T17:50:25Z",
+          "by": "Hydrogen AI Pro",
+          "text": "Implemented MLflow logging and the Base SLM contamination CLI (`memo2 check-slm-contamination`) needed for both Gate 0 controls; live GPU execution on Colab/Kaggle remains for the human to run before marking done.\n\nWhat changed:\n- Added `make_hf_slm_generator`, `run_base_slm_contamination_check`, shared `_evaluate_contamination` loop, and `log_contamination_to_mlflow` in `src/memo2/eval/contamination.py`.\n- Updated `memo2 check-contamination` (optional `--limit` defaulting to all Retain-Test QAs, MLflow logging) and added `memo2 check-slm-contamination` in `src/memo2/cli.py`.\n- Added unit/CLI tests with mocked Executive/SLM predictors and temporary SQLite MLflow tracking in `tests/test_gemini_cache.py` and `tests/test_cli.py`, plus `torch.*`/`transformers.*` mypy overrides in `pyproject.toml`.\n\nVerified locally (CPU, mocked predictors):\n- `uv run memo2 inspect-bench data/generated/bench_v1` -> PASSED (0 violations, 229 Retain-Test QAs)\n- `uv run ruff check src tests` -> passed\n- `uv run ruff format --check src tests` -> passed (14 files)\n- `uv run mypy src` -> passed (11 source files)\n- `uv run pytest -v` -> 13 passed\n\nTo check / run before accepting done:\n1. Commit & push these changes so Colab/Kaggle can clone them via `notebooks/01_colab_kaggle_runner.ipynb`.\n2. On Kaggle/Colab, regenerate the benchmark and run both controls (`<5%` EM on Retain-Test, logged to MLflow):\n   - Base SLM (`1.5B` on Kaggle T4): `uv run memo2 check-slm-contamination data/generated/bench_v1 --model Qwen/Qwen2.5-1.5B-Instruct --dtype fp16`\n   - Open-weights Executive (Colab L4/A100): `uv run memo2 check-slm-contamination data/generated/bench_v1 --model Qwen/Qwen2.5-7B-Instruct --dtype bf16`"
+        }
+      ],
+      "started": {
+        "at": "2026-12-05T17:43:45Z",
+        "by": "Hydrogen AI Pro"
+      }
     },
     {
       "id": "FFB-02",
       "title": "Verify Colab/Kaggle artifact sync pipeline",
-      "state": "proposed",
+      "state": "todo",
       "group": "FFB",
       "at": "2026-12-02T18:43:30Z",
       "by": "antigravity",

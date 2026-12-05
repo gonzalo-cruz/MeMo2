@@ -77,5 +77,5 @@ disallow_untyped_defs = true
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["mlflow.*", "rank_bm25.*", "google.*", "networkx.*", "scipy.*", "sklearn.*"]
+module = ["mlflow.*", "rank_bm25.*", "google.*", "networkx.*", "scipy.*", "sklearn.*", "torch.*", "transformers.*"]
 ignore_missing_imports = true
