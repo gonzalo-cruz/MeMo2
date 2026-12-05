@@ -75,6 +75,11 @@
           "at": "2026-12-05T17:54:57Z",
           "by": "Reviewer",
           "text": "Code review of commit e2b56fd (contamination.py, cli.py, pyproject.toml, tests).\n\nVerified locally: ruff check PASS, ruff format --check PASS (14 files), mypy strict PASS (11 files), pytest 13/13 PASS. The refactor into a shared _evaluate_contamination loop is clean; ContaminationResult gains backend/model_name/records with defaults (backward compatible); MLflow logging covers params, metrics, and a per-question JSON artifact; tests exercise both backends end-to-end via CliRunner with a real SQLite tracking store and assert two runs with distinct backends. No secrets touched; GEMINI_API_KEY only via RuntimeSettings, dummy value in tests.\n\nMain finding: acceptance criteria are NOT yet met. The task requires both controls scoring <5% EM on Retain-Test with results logged to MLflow; only the code path exists, verified with mocked predictors. The live open-weights Executive run (Colab) and Base SLM 1.5B run (Kaggle) are still pending, per the worker's own note. GT-01 Gate 0 sign-off cannot proceed on this evidence alone — keep FFB-01 open until both live runs land and their MLflow runs are checked.\n\nMinor defects (non-blocking):\n1. _load_retain_test_qas can return [] (wrong/empty bundle); _evaluate_contamination then raises a raw ValueError traceback in the CLI instead of a clean Typer error. No graceful handling or test for the empty-QA path.\n2. Untested error branches in make_hf_slm_generator: RuntimeError without GPU extras and ValueError on bad dtype have no coverage (would need import mocking on CPU - acceptable, but note it).\n3. check-contamination --limit default changed 30 -> all 229 Retain-Test QAs; matches the acceptance spec and help text documents it, but be aware it changes the default cost profile for the Gemini path.\n4. records field logs full benchmark question/answer text into the MLflow artifact (contamination_result.json). Synthetic data so no leak risk, but mlflow.db on shared Kaggle/Colab sessions will carry the full bench text - fine to keep, just be deliberate before uploading mlflow.db anywhere.\n\nScope check: pyproject mypy overrides for torch.*/transformers.* are minimal and necessary. No scope creep beyond the two CLI commands + logging. Working-tree kanvas.json diff (FFB-02 started) is unrelated to this task."
+        },
+        {
+          "at": "2026-12-05T18:00:20Z",
+          "by": "Hydrogen AI Pro",
+          "text": "Addressed Reviewer minor items 1 & 2: clean Typer exit on missing/empty Retain-Test QAs or bad dtype/missing GPU extras in src/memo2/cli.py, plus tests in tests/test_cli.py and tests/test_gemini_cache.py. Re-verified: ruff check, ruff format --check (16 files), mypy (12 files), pytest (23 passed). Live Colab/Kaggle runs still pending before marking done."
         }
       ],
       "started": {
@@ -85,11 +90,18 @@
     {
       "id": "FFB-02",
       "title": "Verify Colab/Kaggle artifact sync pipeline",
-      "state": "doing",
+      "state": "review",
       "group": "FFB",
       "at": "2026-12-02T18:43:30Z",
       "by": "antigravity",
       "desc": "Run notebooks/01_colab_kaggle_runner.ipynb end-to-end on Kaggle T4 (or Colab L4), verify `uv sync --extra gpu` and round-trip upload/download of a dummy checkpoint + MLflow SQLite run to HF Hub / Google Drive. Acceptance: zero hardcoded paths/secrets; clean top-to-bottom run.",
+      "notes": [
+        {
+          "at": "2026-12-05T18:00:42Z",
+          "by": "Hydrogen AI Pro",
+          "text": "Implemented the HF Hub & Google Drive artifact sync pipeline, CLI commands, and updated thin Colab/Kaggle launcher notebook; live GPU execution on Kaggle T4 / Colab L4 remains for the human to run before marking done.\n\nWhat changed:\n- Added `src/memo2/sync.py` (`LocalDirectoryStore`, `HFHubStore`, safe `sqlite3.Connection.backup` snapshot + atomic restore, `push_artifacts`, `pull_artifacts`, and `run_sync_smoke_test`).\n- Added `memo2_drive_dir` (`MEMO2_DRIVE_DIR`) to `RuntimeSettings` in `src/memo2/config.py`, `.env.example`, and `huggingface_hub.*` mypy override in `pyproject.toml`.\n- Added `memo2 sync-push`, `memo2 sync-pull`, and `memo2 sync-smoke-test` in `src/memo2/cli.py`.\n- Updated `notebooks/01_colab_kaggle_runner.ipynb` to load Colab/Kaggle secrets before resolving `MEMO2_REPO_URL`/`WORK_DIR`, mount Google Drive optionally when `MEMO2_DRIVE_DIR` is set, remove hardcoded `<user>` placeholder, and default `COMMAND` to `uv run memo2 sync-smoke-test --backend auto`.\n- Added unit/CLI/notebook-hygiene tests in `tests/test_sync.py`.\n\nVerified locally (CPU):\n- `uv run ruff check src tests` -> passed\n- `uv run ruff format --check src tests` -> passed (16 files)\n- `uv run mypy src` -> passed (12 source files)\n- `uv run pytest -v` -> 23 passed (real SQLite MLflow + LocalDirectoryStore round-trip; mocked `HfApi` round-trip)\n- `uv run memo2 sync-smoke-test --backend drive --drive-dir <tmp>` -> PASSED (`ckpt_ok=True`, `mlflow_ok=True`)\n\nTo check / run before accepting done:\n1. Push your branch and set `MEMO2_REPO_URL` plus `HF_TOKEN` + `MEMO2_HF_REPO` (and/or `MEMO2_DRIVE_DIR`) in Colab/Kaggle Secrets.\n2. Run `notebooks/01_colab_kaggle_runner.ipynb` top-to-bottom on Kaggle T4 or Colab L4 to verify `uv sync --extra gpu` and live HF Hub / Google Drive round-trip sync."
+        }
+      ],
       "started": {
         "at": "2026-12-05T17:54:11Z",
         "by": "Hydrogen AI Pro"

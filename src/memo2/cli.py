@@ -136,13 +136,23 @@ def inspect_bench_cmd(
 
 def _load_retain_test_qas(bundle_dir: Path, limit: int | None) -> list[QAItem]:
     """Load Retain-Test QAs with non-null t0 answers, optionally capped by limit."""
-    test_qas = load_qas(bundle_dir / "qas_test.jsonl")
+    qas_path = bundle_dir / "qas_test.jsonl"
+    if not qas_path.exists():
+        console.print(f"[bold red]Missing qas_test.jsonl in {bundle_dir}[/bold red]")
+        raise typer.Exit(code=1)
+    test_qas = load_qas(qas_path)
     retain_test = [
         q
         for q in test_qas
         if q.partition == Partition.RETAIN and q.answer_t0 is not None
     ]
-    return retain_test[:limit] if limit is not None else retain_test
+    selected = retain_test[:limit] if limit is not None else retain_test
+    if not selected:
+        console.print(
+            f"[bold red]No Retain-Test QAs with t0 answers found in {qas_path}[/bold red]"
+        )
+        raise typer.Exit(code=1)
+    return selected
 
 
 def _report_and_log_contamination(
@@ -296,12 +306,16 @@ def check_slm_contamination_cmd(
     _configure_logging(verbose)
     settings = RuntimeSettings()
     retain_test = _load_retain_test_qas(bundle_dir, limit)
-    generate_fn = make_hf_slm_generator(
-        model_name=model,
-        dtype=dtype,
-        max_new_tokens=max_new_tokens,
-        device_map=device_map,
-    )
+    try:
+        generate_fn = make_hf_slm_generator(
+            model_name=model,
+            dtype=dtype,
+            max_new_tokens=max_new_tokens,
+            device_map=device_map,
+        )
+    except (RuntimeError, ValueError) as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
     result = run_base_slm_contamination_check(
         generate_fn=generate_fn,
         qas=retain_test,

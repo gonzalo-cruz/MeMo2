@@ -133,3 +133,22 @@ def test_cli_check_contamination_and_slm_log_to_mlflow(
         "zero_memory_executive",
         "base_slm",
     }
+
+
+def test_cli_contamination_empty_or_missing_qas_exits_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Empty or missing qas_test.jsonl exits with code 1 and clean message."""
+    missing_dir = tmp_path / "missing_bundle"
+    missing_dir.mkdir()
+    res_missing = runner.invoke(app, ["check-slm-contamination", str(missing_dir)])
+    assert res_missing.exit_code == 1
+    assert "Missing qas_test.jsonl" in res_missing.stdout
+
+    empty_dir = tmp_path / "empty_bundle"
+    empty_dir.mkdir()
+    (empty_dir / "qas_test.jsonl").write_text("", encoding="utf-8")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    res_empty = runner.invoke(app, ["check-contamination", str(empty_dir)])
+    assert res_empty.exit_code == 1
+    assert "No Retain-Test QAs" in res_empty.stdout

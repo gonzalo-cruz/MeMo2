@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import mlflow
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from memo2.eval.contamination import (
     exact_match,
     log_contamination_to_mlflow,
+    make_hf_slm_generator,
     run_base_slm_contamination_check,
     run_zero_memory_contamination_check,
 )
@@ -172,3 +174,26 @@ def test_base_slm_contamination_fails_above_threshold() -> None:
     )
     assert res.passed_threshold is False
     assert res.exact_match_rate == 1.0
+
+
+def test_make_hf_slm_generator_error_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """make_hf_slm_generator raises explicit RuntimeError or ValueError."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "torch", None)
+    with pytest.raises(RuntimeError, match="GPU dependencies"):
+        make_hf_slm_generator()
+
+    fake_torch = SimpleNamespace(
+        float16="fp16",
+        bfloat16="bf16",
+        float32="fp32",
+    )
+    fake_transformers = SimpleNamespace(
+        AutoModelForCausalLM=object(),
+        AutoTokenizer=object(),
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+    with pytest.raises(ValueError, match="Unsupported dtype"):
+        make_hf_slm_generator(dtype="int8")
